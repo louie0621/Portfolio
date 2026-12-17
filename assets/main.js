@@ -1,146 +1,187 @@
 // ---------- Header scroll state ----------
-  const header = document.getElementById('siteHeader');
-  window.addEventListener('scroll', () => {
-    header.classList.toggle('scrolled', window.scrollY > 40);
-  }, { passive: true });
+const header = document.getElementById("siteHeader");
+window.addEventListener(
+  "scroll",
+  () => {
+    header.classList.toggle("scrolled", window.scrollY > 40);
+  },
+  { passive: true },
+);
 
-  // ---------- Scroll reveal ----------
-  const revealEls = document.querySelectorAll('.reveal');
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        e.target.classList.add('in');
-        io.unobserve(e.target);
-      }
+// ---------- Mobile menu ----------
+const toggle = document.querySelector(".nav-toggle");
+function setMenu(open) {
+  header.classList.toggle("open", open);
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "Close" : "Menu";
+}
+toggle.addEventListener("click", () => setMenu(!header.classList.contains("open")));
+document.querySelectorAll(".nav-links a").forEach((a) => a.addEventListener("click", () => setMenu(false)));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
+
+// ---------- Active section in nav ----------
+const spy = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    const link = document.querySelector(`.nav-links a[href="#${e.target.id}"]`);
+    if (link) link.setAttribute("aria-current", String(e.isIntersecting));
+  });
+}, { rootMargin: "-45% 0px -50% 0px" });
+document.querySelectorAll("section[id]").forEach((el) => spy.observe(el));
+
+// ---------- Project filter ----------
+const filterButtons = document.querySelectorAll(".filters button");
+filterButtons.forEach((btn) => btn.addEventListener("click", () => {
+  const f = btn.dataset.filter;
+  filterButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  document.querySelectorAll(".project-card").forEach((card) => {
+    const tag = card.querySelector(".project-tag").textContent;
+    card.hidden = f !== "all" && !tag.includes(f);
     });
-  }, { threshold: 0.15 });
-  revealEls.forEach(el => io.observe(el));
+  measure();
+}));
 
-  // ---------- 3D Hero: layered "full stack" scene ----------
-  (function initHero3D(){
-    const canvas = document.getElementById('hero-canvas');
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// ---------- Copy email ----------
+const copyBtn = document.querySelector(".copy-btn");
+copyBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(copyBtn.dataset.email);
+    copyBtn.textContent = "Email address copied";
+  } catch {
+    copyBtn.textContent = copyBtn.dataset.email;
+  }
+});
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
-    camera.position.set(0, 1.4, 9);
+// ---------- Scroll-driven 3D ----------
+const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const panels = [...document.querySelectorAll(".d3")];
+const sections = [...document.querySelectorAll("main section")];
+const bar = document.getElementById("progress");
+let tops = [], mids = [];
+const pageTop = (el) => { let y = 0; for (; el; el = el.offsetParent) y += el.offsetTop; return y; };
+const clamp = (v) => Math.min(1, Math.max(0, v));
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+function measure() {
+  tops = panels.map(pageTop);
+  mids = sections.map((s) => pageTop(s) + Math.min(s.offsetHeight, innerHeight) / 2);
+  update();
+}
 
-    function resize(){
-      const w = canvas.clientWidth, h = canvas.clientHeight;
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-    }
-    resize();
+// each block swings in from depth, tied to the scroll position (reverses on the way up)
+function update() {
+  const max = document.documentElement.scrollHeight - innerHeight;
+  bar.style.transform = `scaleX(${max > 0 ? scrollY / max : 0})`;
+  if (still) return;
+  panels.forEach((el, i) => {
+    const p = scrollY >= max - 2 ? 1 : clamp((scrollY + innerHeight - tops[i]) / (innerHeight * 0.4));
+    const q = (1 - p) ** 2;
+    const side = i % 2 ? 1 : -1;
+    el.style.opacity = 0.1 + 0.9 * p;
+    el.style.transform = q < 0.001 ? "" :
+      `perspective(1100px) translate3d(0, ${q * 70}px, ${-q * 220}px) rotateX(${q * 28}deg) rotateY(${q * side * 18}deg)`;
+  });
+}
+addEventListener("scroll", update, { passive: true });
+addEventListener("resize", measure);
+addEventListener("load", measure);
+document.fonts?.ready.then(measure);
+measure();
 
-    // lights
-    scene.add(new THREE.AmbientLight(0x334155, 1.2));
-    const key = new THREE.PointLight(0x06B6D4, 2.4, 30);
-    key.position.set(4, 5, 6);
-    scene.add(key);
-    const fill = new THREE.PointLight(0x2563EB, 1.6, 30);
-    fill.position.set(-5, -2, 4);
-    scene.add(fill);
-    const rim = new THREE.PointLight(0x10B981, 1.2, 30);
-    rim.position.set(0, -4, -4);
-    scene.add(rim);
+// ---------- Particle scene: one shape per section ----------
+(function () {
+  if (!window.THREE) return;
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("scene"), alpha: true, antialias: true });
+  } catch { return; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.z = 11;
 
-    // ---- Stack: three floating layers = Frontend / Backend / Database ----
-    const stackGroup = new THREE.Group();
-    scene.add(stackGroup);
+  const N = innerWidth < 820 ? 1800 : 3600;
+  const TAU = Math.PI * 2;
+  const shape = (fn) => {
+    const a = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) a.set(fn(i, i / N), i * 3);
+    return a;
+  };
+  const rnd = (s) => (Math.random() - 0.5) * s;
+  const shapes = [
+    // home: three layers (frontend, backend, database)
+    shape((i) => {
+      const n = Math.floor(i / 3), s = Math.ceil(Math.sqrt(N / 3));
+      const x = ((n % s) / s - 0.5) * 4.6, z = (Math.floor(n / s) / s - 0.5) * 4.6;
+      return [x, (i % 3 - 1) * 1.7, z];
+    }),
+    // about: globe
+    shape((i, t) => {
+      const y = 1 - 2 * t, r = Math.sqrt(1 - y * y), a = i * 2.39996;
+      return [Math.cos(a) * r * 2.8, y * 2.8, Math.sin(a) * r * 2.8];
+    }),
+    // experience: double helix
+    shape((i, t) => {
+      const a = t * TAU * 4 + (i % 2) * Math.PI;
+      return [Math.cos(a) * 1.7 + rnd(0.2), (t - 0.5) * 8, Math.sin(a) * 1.7 + rnd(0.2)];
+    }),
+    // skills: cube lattice
+    shape((i) => {
+      const s = Math.ceil(Math.cbrt(N));
+      return [i % s, Math.floor(i / s) % s, Math.floor(i / s / s)].map((v) => (v / (s - 1) - 0.5) * 4.2);
+    }),
+    // projects: torus
+    shape(() => {
+      const u = Math.random() * TAU, v = Math.random() * TAU, r = 2.6 + Math.cos(v) * 0.8;
+      return [Math.cos(u) * r, Math.sin(u) * r, Math.sin(v) * 0.8];
+    }),
+    // contact: wave
+    shape((i) => {
+      const s = Math.ceil(Math.sqrt(N));
+      const x = ((i % s) / s - 0.5) * 9, z = (Math.floor(i / s) / s - 0.5) * 7;
+      return [x, Math.sin(x * 1.4) * 0.6 + Math.cos(z * 1.7) * 0.5 - 1, z];
+    }),
+  ];
 
-    const layerColors = [0x06B6D4, 0x2563EB, 0x10B981];
-    const layerY = [1.6, 0, -1.6];
-    const layers = [];
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(shapes[0]);
+  const col = new Float32Array(N * 3);
+  const palette = [0x10b981, 0x14b8a6, 0xe2e8f0].map((h) => new THREE.Color(h));
+  for (let i = 0; i < N; i++) palette[i % 11 === 0 ? 2 : i % 2].toArray(col, i * 3);
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.045, vertexColors: true, transparent: true, opacity: 0.85 }));
+  scene.add(points);
 
-    layerColors.forEach((color, i) => {
-      const geo = new THREE.IcosahedronGeometry(1.15, 0);
-      const mat = new THREE.MeshStandardMaterial({
-        color: color,
-        metalness: 0.35,
-        roughness: 0.25,
-        transparent: true,
-        opacity: 0.88,
-        flatShading: true
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(2.4, layerY[i], 0);
-      mesh.rotation.set(Math.random()*Math.PI, Math.random()*Math.PI, 0);
-      stackGroup.add(mesh);
+  let mx = 0, my = 0;
+  addEventListener("pointermove", (e) => { mx = e.clientX / innerWidth - 0.5; my = e.clientY / innerHeight - 0.5; }, { passive: true });
 
-      const wireGeo = new THREE.IcosahedronGeometry(1.3, 0);
-      const wireMat = new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.18 });
-      const wire = new THREE.Mesh(wireGeo, wireMat);
-      wire.position.copy(mesh.position);
-      stackGroup.add(wire);
+  function resize() {
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    if (still) draw(0);
+  }
 
-      layers.push({ mesh, wire, speed: 0.15 + i*0.05, floatOffset: i*2 });
-    });
+  function draw(time) {
+    const y = scrollY + innerHeight / 2;
+    let k = 0;
+    while (k < mids.length - 2 && y > mids[k + 1]) k++;
+    let t = clamp((y - mids[k]) / (mids[k + 1] - mids[k]));
+    t = t * t * (3 - 2 * t);
+    const A = shapes[k], B = shapes[k + 1];
+    const burst = still ? 0 : Math.sin(t * Math.PI) * 0.35;
+    for (let i = 0; i < N * 3; i++) pos[i] = (A[i] + (B[i] - A[i]) * t) * (1 + burst);
+    geo.attributes.position.needsUpdate = true;
 
-    // connecting vertical line through the stack
-    const lineGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(2.4, 2.6, 0),
-      new THREE.Vector3(2.4, -2.6, 0)
-    ]);
-    const lineMat = new THREE.LineDashedMaterial({ color: 0x64748B, dashSize: 0.15, gapSize: 0.12, transparent: true, opacity: 0.4 });
-    const connector = new THREE.Line(lineGeo, lineMat);
-    connector.computeLineDistances();
-    stackGroup.add(connector);
+    // shape moves side to side so it stays clear of the reading column
+    const wide = innerWidth >= 820;
+    const xs = [2.8, -3.6, 4, -4, 4.2, 0];
+    points.position.x = wide ? xs[k] + (xs[k + 1] - xs[k]) * t : 0;
+    points.rotation.y = (still ? 0.6 : time * 0.00012 + scrollY * 0.0016) + mx * 0.5;
+    points.rotation.x = 0.35 + my * 0.3;
+    renderer.render(scene, camera);
+  }
 
-    // ---- ambient particle field ----
-    const particleCount = 220;
-    const positions = new Float32Array(particleCount * 3);
-    for (let i = 0; i < particleCount; i++){
-      positions[i*3] = (Math.random() - 0.5) * 18;
-      positions[i*3+1] = (Math.random() - 0.5) * 12;
-      positions[i*3+2] = (Math.random() - 0.5) * 10 - 2;
-    }
-    const particleGeo = new THREE.BufferGeometry();
-    particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const particleMat = new THREE.PointsMaterial({ color: 0x8fb8ff, size: 0.035, transparent: true, opacity: 0.5 });
-    const particles = new THREE.Points(particleGeo, particleMat);
-    scene.add(particles);
-
-    // mouse parallax
-    let targetX = 0, targetY = 0;
-    window.addEventListener('mousemove', (e) => {
-      targetX = (e.clientX / window.innerWidth - 0.5) * 0.6;
-      targetY = (e.clientY / window.innerHeight - 0.5) * 0.4;
-    }, { passive: true });
-
-    const clock = new THREE.Clock();
-
-    function animate(){
-      requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
-
-      layers.forEach((l, i) => {
-        l.mesh.rotation.x += 0.0016 + l.speed*0.001;
-        l.mesh.rotation.y += 0.0022;
-        l.wire.rotation.x = l.mesh.rotation.x;
-        l.wire.rotation.y = l.mesh.rotation.y;
-        const floatY = Math.sin(t*0.6 + l.floatOffset) * 0.12;
-        l.mesh.position.y = layerY[i] + floatY;
-        l.wire.position.y = l.mesh.position.y;
-      });
-
-      particles.rotation.y += 0.0004;
-
-      stackGroup.rotation.y += (targetX*0.5 - stackGroup.rotation.y) * 0.02;
-      camera.position.y += (1.4 + targetY*0.6 - camera.position.y) * 0.02;
-      camera.lookAt(1.2, 0, 0);
-
-      renderer.render(scene, camera);
-    }
-
-    if (!reduceMotion) {
-      animate();
-    } else {
-      renderer.render(scene, camera);
-    }
-
-    window.addEventListener('resize', resize, { passive: true });
-  })();
+  addEventListener("resize", resize);
+  resize();
+  if (!still) (function loop(time) { draw(time || 0); requestAnimationFrame(loop); })();
+})();
